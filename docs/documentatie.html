@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<title>Calculator automat de scor pentru Ingenious: documentația soluției</title>
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<!-- PDF-ul se face cu fa_pdf.sh. Figurile sunt în figuri/. -->
+
+<header class="antet">
+  <h1>Calculator automat de scor pentru Ingenious</h1>
+  <p class="subtitlu">CAVA 2026, Tema 1: documentația soluției</p>
+  <p class="autor">Fuciuc Filip-Luca, grupa 334 · 1 decembrie 2026</p>
+</header>
+
+<div class="rezumat"><p><b>Pe scurt.</b> Programul primește fotografiile unui joc Ingenious în doi jucători, mutare cu
+mutare. Pentru fiecare mutare scrie pozițiile și culorile celor 2 segmente ale piesei puse, scorul mutării și fotografia
+(dintre 200 de candidate) care arată tabla de scor a jucătorului care a mutat. Folosește doar viziune clasică, cu
+OpenCV și numpy, fără rețele neuronale. Constantele sunt scrise direct în cod, iar fiecare vine dintr-un calcul simplu,
+făcut o singură dată (secțiunea 7). Pe cele 5 jocuri de antrenare, toate cele 4 măsuri sunt 100/100 (8,00 din 8,00
+puncte). Pe fake_test, scriptul oficial de evaluare dă 1,60 din 1,60.</p></div>
+
+<!-- ============================================================ -->
+<h2>1. Problema și ideea soluției</h2>
+
+<p>Un joc are 20 de mutări: cele impare ale jucătorului 1, cele pare ale jucătorului 2. După fiecare mutare avem o
+fotografie a tablei de joc, <code>g_ii.jpg</code>, făcută cu telefonul fix deasupra tablei, iar separat un
+<b>pool</b> de 200 de fotografii de table de scor. Pentru fiecare mutare se scriu pozițiile și culorile celor 2
+segmente puse, scorul mutării și fotografia din pool cu tabla de scor a jucătorului care a mutat (Figura 1).</p>
+
+<figure>
+  <div class="figuri-rand">
+    <div><img src="figuri/intrare_1_08.jpg" style="height:50mm" alt="tabla de joc la mutarea 1_08">(a)</div>
+    <div><img src="figuri/intrare_0073.jpg" style="height:50mm" alt="tabla de scor 0073">(b)</div>
+    <div><div class="iesire">1_08.txt:
+33 R
+42 Y
+4R 1Y
+
+1_mapare_table_scor.txt,
+linia 8:
+1_08.jpg    0073.jpg</div>(c)</div>
+  </div>
+  <figcaption>Mutarea 1_08. (a) Piesa nouă (încercuită): roșu pe 33, galben pe 42. (b) Tabla de scor a jucătorului 2
+  după mutare. (c) Ce se scrie (în mapare, între nume e un TAB).</figcaption>
+</figure>
+
+<p><b>Termenii.</b> Tabla are 91 de celule: 85 de <b>poziții</b> și 6 <b>simboluri imprimate</b> în colțuri, care
+punctează ca niște segmente puse dinainte. O <b>piesă</b> are 2 <b>segmente</b> pe celule vecine, de culorile
+R G O B Y P (roșu, verde, portocaliu, albastru, galben, mov). Un segment nou primește un punct pentru fiecare celulă
+din <b>liniile</b> de culoarea lui care pornesc de lângă el, pe cele 6 direcții. <b>Scorul cumulat</b> al unui
+jucător are 6 numere; tabla de scor îl arată printr-un <b>cub</b> pe fiecare coloană (rândurile 0–18).</p>
+
+<p><b>Formatul</b> are capcane: pozițiile se scriu crescător; scorul e o listă de tokeni <code>kC</code> în ordinea
+R G O B Y P, cu punctele unei culori adunate (<code>2R</code>, nu <code>1R 1R</code>), iar 0 se scrie <code>-</code>.
+Un fișier cu sub 3 linii dă 0 pe imagine, o mapare cu sub 20 de linii dă 0 pe tot jocul, deci programul scrie mereu
+fișiere complete.</p>
+
+<p><b>Trei observații pe date</b> au decis forma soluției. (1) Telefonul e fix, deci tabla de joc și tabla de scor
+apar mereu în același loc în fotografie: centrele celulelor sunt formule fixe. (2) „Ocupat sau gol” e ușor: o celulă
+ocupată are mult mai mulți pixeli întunecați decât una goală; piesa nouă vine deci din diferența față de mutarea
+anterioară, iar culoarea se citește doar pentru cele 2 segmente noi. (3) Pool-ul e același pentru tot jocul, deci
+fiecare fotografie din el se citește o singură dată (6 numere), iar maparea devine o căutare.</p>
+
+<div class="inceput"><p><b>Tot programul.</b> Programul ține minte, de la o mutare la alta, <b>starea tablei</b>
+(culoarea fiecărei celule ocupate; la început, doar cele 6 simboluri) și scorurile cumulate:</p>
+
+<pre>pool = pentru fiecare imagine din table-scor: cele 6 scoruri citite                     (tabla_scor.py)
+pentru fiecare joc:
+    stare = cele 6 simboluri imprimate; scor_cumulat = {jucătorul 1: 0, jucătorul 2: 0}
+    pentru mutarea 1..20:
+        întunecat = fracția de pixeli întunecați din discul fiecărei celule libere      (tabla_joc.py)
+        piesa     = cele 2 celule libere cele mai întunecate                            (tabla_joc.py)
+        culori    = votul pixelilor colorați din fiecare disc                           (tabla_joc.py)
+        scor      = liniile de aceeași culoare pe cele 6 direcții                       (reguli.py)
+        stare += piesa;  scor_cumulat[cine a mutat] += scor                             (ruleaza.py)
+        tabla     = imaginea din pool cu scorul cel mai apropiat                        (ruleaza.py)</pre></div>
+
+<table>
+  <caption>Fișierele din <code>cod/</code>.</caption>
+  <tr><th>fișierul</th><th>rolul</th></tr>
+  <tr><td><code>reguli.py</code></td><td>tabla hexagonală, pozițiile 1–85, scorul mutării (fără imagini)</td></tr>
+  <tr><td><code>tabla_joc.py</code></td><td>centrele celulelor, piesa nouă, culorile segmentelor</td></tr>
+  <tr><td><code>tabla_scor.py</code></td><td>scorul arătat de o tablă de scor; pool-ul citit o dată</td></tr>
+  <tr><td><code>ruleaza.py</code></td><td>scriptul principal: jocuri → mutări, scrie fișierele, maparea</td></tr>
+  <tr><td><code>masuratori.py</code></td><td>calculează constantele scrise în cod (nu e folosit la rulare)</td></tr>
+  <tr><td><code>verifica.py</code></td><td>compară rezultatele cu adnotările, ca scriptul oficial (nu e folosit la rulare)</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<div class="inceput"><h2>2. Regulile jocului și scorul mutării</h2>
+
+<p class="sursa">Cod: <code>cod/reguli.py</code>.</p>
+
+<p><b>Coordonatele.</b> Fiecare celulă are <b>coordonate axiale</b> (q, r) pe o grilă hexagonală: r e rândul, de la −5
+(sus) la +5 (jos), iar q crește spre dreapta. O celulă e pe tablă dacă |q|, |r| și |q + r| sunt cel mult 5: exact 91.
+Avantajul: cele 6 direcții sunt aceleași deplasări din orice celulă, (+1, 0) (−1, 0) (+1, −1) (0, −1) (0, +1)
+(−1, +1), deci a merge în linie dreaptă înseamnă a aduna repetat aceeași deplasare. Pozițiile 1–85 sunt celulele fără
+simboluri imprimate, în ordinea citirii (de sus în jos, de la stânga la dreapta). Simbolurile sunt în colțuri:
+R (0, −5), G (5, −5), P (−5, 0), B (5, 0), Y (−5, 5), O (0, 5).</p></div>
+
+<p><b>Scorul.</b> Starea tablei e un dicționar celulă → culoare, doar cu celulele ocupate. Pentru fiecare segment nou
+și fiecare direcție număr celulele consecutive de culoarea lui, pornind de la vecin. O celulă goală și una din afara
+tablei lipsesc amândouă din dicționar, deci o singură condiție oprește linia. Scorul se calculează pe starea
+<b>de dinainte</b> de mutare, deci celălalt segment al piesei, încă gol acolo, oprește linia fără cod special.</p>
+
+<pre data-fisier="cod/reguli.py"><code>CELULE = [(q, r) for r in range(-5, 6) for q in range(-5, 6) if abs(q + r) &lt;= 5]
+SIMBOLURI = {(0, -5): "R", (5, -5): "G", (-5, 0): "P", (5, 0): "B", (-5, 5): "Y", (0, 5): "O"}
+POZITII = [c for c in CELULE if c not in SIMBOLURI]
+DIRECTII = [(1, 0), (-1, 0), (1, -1), (0, -1), (0, 1), (-1, 1)]
+...
+def scorul_mutarii(stare, pozitii, culori):
+    puncte = dict.fromkeys(CULORI, 0)
+    for pozitie, culoare in zip(pozitii, culori):
+        q0, r0 = POZITII[pozitie - 1]
+        for dq, dr in DIRECTII:
+            q, r = q0 + dq, r0 + dr
+            while stare.get((q, r)) == culoare:  # o celulă goală sau din afara tablei nu e în `stare`
+                puncte[culoare] += 1
+                q, r = q + dq, r + dr
+    return puncte</code></pre>
+
+<p><b>Exemplu (Figura 1).</b> Roșul de pe 33 e celula (0, −1); spre sus-stânga urmează pozițiile 23, 14, 6 și simbolul
+roșu: 4 puncte. Galbenul de pe 42, celula (−1, 0), atinge spre sus-stânga galbenul de pe 32: 1 punct. Rezultă
+<code>4R 1Y</code>, ca în adnotare.</p>
+
+<p><b>Rezultat.</b> Scor 100/100 pe antrenare.</p>
+
+<!-- ============================================================ -->
+<h2>3. Piesa nouă</h2>
+
+<p class="sursa">Cod: <code>cod/tabla_joc.py</code> (<code>discul</code>, <code>piesa_noua</code>).</p>
+
+<figure class="la-dreapta">
+  <img src="figuri/centre_celule.jpg" style="width:64mm" alt="centrele celor 85 de poziții pe tabla goală">
+  <figcaption style="width:64mm">Tabla goală, cu centrele celor 85 de poziții date de formulă (verde) și simbolurile
+  R, G, O din care e calculată formula (roșu).</figcaption>
+</figure>
+
+<p><b>Centrele celulelor.</b> Telefonul și tabla stau pe loc, deci centrul fiecărei celule e o
+<b>transformare afină</b> a coordonatelor (q, r), cu aceleași constante pentru toate fotografiile:
+x = 953,06 + 82,31·q + 40,93·r și y = 1741,16 + 0,27·q + 71,37·r (pixeli). Un pas pe q mută centrul 82,3 px la
+dreapta; un pas pe r îl mută 71,4 px în jos și 40,9 px (o jumătate de celulă) la dreapta. Constantele sunt calculate
+din 3 simboluri imprimate de pe tabla goală (secțiunea 7, Figura 2).</p>
+
+<p><b>Ocupat sau gol.</b> Un segment are fundal negru, iar o celulă liberă e albă. În jurul fiecărui centru iau un
+<b>disc</b> cu raza de 35 px și calculez fracția pixelilor lui întunecați: gri &lt; 90 (<b>binarizare cu prag</b>; pragul, în secțiunea 7).
+Pe fotografiile de antrenare, orice segment are cel puțin 46,4% pixeli întunecați, iar orice celulă goală cel mult
+0,21% (Figura 3).</p>
+
+<p><b>Piesa nouă</b> = cele 2 celule <b>libere în starea de dinainte</b> cu cea mai mare fracție de pixeli întunecați.
+Nu e nevoie de niciun prag „ocupat/gol”: dintre celulele libere înainte, exact 2 sunt acum ocupate, iar diferența
+dintre ele și restul e foarte mare. Piesele vechi nu se recitesc: culorile lor vin din stare.</p>
+
+<figure>
+  <div class="figuri-rand">
+    <div><img src="figuri/disc_ocupat_5_20_72.jpg" style="height:30mm" alt="disc ocupat">(a)</div>
+    <div><img src="figuri/disc_gol_4_08_43.jpg" style="height:30mm" alt="disc gol">(b)</div>
+  </div>
+  <figcaption>Discul de 35 px (verde) și pixelii întunecați (roșu). (a) Cel mai puțin întunecat segment din antrenare:
+  46,4%. (b) Cea mai întunecată celulă goală: 0,21%.</figcaption>
+</figure>
+
+<pre data-fisier="cod/tabla_joc.py"><code>RAZA = 35
+PRAG_NEGRU = 90
+...
+_y, _x = np.mgrid[-RAZA:RAZA + 1, -RAZA:RAZA + 1]
+DISC = _x ** 2 + _y ** 2 &lt;= RAZA ** 2
+
+def discul(imagine, pozitie):
+    q, r = POZITII[pozitie - 1]
+    x = round(953.06 + 82.31 * q + 40.93 * r)
+    y = round(1741.16 + 0.27 * q + 71.37 * r)
+    return imagine[y - RAZA:y + RAZA + 1, x - RAZA:x + RAZA + 1][DISC]
+
+def piesa_noua(imagine, stare):
+    gri = cv2.cvtColor(imagine, cv2.COLOR_BGR2GRAY)
+    libere = [p for p in range(1, len(POZITII) + 1) if POZITII[p - 1] not in stare]
+    intunecat = {p: (discul(gri, p) &lt; PRAG_NEGRU).mean() for p in libere}
+    return sorted(sorted(libere, key=intunecat.get)[-2:])</code></pre>
+
+<p><b>Rezultat.</b> Poziții 100/100 pe antrenare.</p>
+
+<!-- ============================================================ -->
+<div class="inceput"><h2>4. Culoarea segmentelor</h2>
+
+<p class="sursa">Cod: <code>cod/tabla_joc.py</code> (<code>nuantele</code>, <code>culorile</code>).</p>
+
+<p><b>HSV.</b> Un segment e un hexagon negru cu un simbol colorat în mijloc. În BGR, culoarea și lumina sunt amestecate;
+<b>spațiul HSV</b> (Laboratorul 8) le desparte: H, nuanța, e culoarea ca unghi pe roata culorilor (0° roșu, 60° galben,
+120° verde, 240° albastru), S spune cât de curată e culoarea, iar V cât de luminos e pixelul. OpenCV ține H în 0–179
+(grade / 2), deci codul îl înmulțește cu 2. Din discul segmentului păstrez doar <b>pixelii colorați</b>: S ≥ 40 scoate
+reflexiile albe, iar V ≥ 130 scoate fundalul negru (Figura 4; pragurile, în secțiunea 7).</p></div>
+
+<figure>
+  <img src="figuri/pixeli_colorati.jpg" style="width:120mm" alt="pixelii colorați ai câte unui segment din fiecare culoare">
+  <figcaption>Primul segment din fiecare culoare din antrenare, în ordinea R G O B Y P. Sus, decupajul din jurul
+  centrului; jos, doar pixelii colorați (S ≥ 40, V ≥ 130): fundalul negru și reflexiile albe dispar.</figcaption>
+</figure>
+
+<p><b>Votul pixelilor.</b> Fiecare culoare are o <b>nuanță de referință</b>: R 350°, G 108°, O 30°, B 202°, Y 62°,
+P 300° (secțiunea 7). Fiecare pixel colorat votează culoarea cu referința cea mai apropiată (<b>clasificare după cel
+mai apropiat centru</b>, ca la tema cu mozaicul), iar segmentul primește culoarea cu cele mai multe voturi (<b>vot
+majoritar</b>). Nuanța e un unghi, deci distanța se măsoară pe cerc: de exemplu, între 350° și 10° sunt doar 20°
+(10° până la 360° și încă 10°), nu 340°, cât ar da o scădere simplă. În cod: d = |h₁ − h₂| mod 360, apoi
+min(d, 360 − d).</p>
+
+<pre data-fisier="cod/tabla_joc.py"><code>S_MINIM, V_MINIM = 40, 130
+NUANTE = np.array([350.0, 108.0, 30.0, 202.0, 62.0, 300.0])  # R G O B Y P
+...
+def nuantele(hsv, pozitie, s_minim=S_MINIM, v_minim=V_MINIM):
+    pixeli = discul(hsv, pozitie)
+    return pixeli[(pixeli[:, 1] &gt;= s_minim) &amp; (pixeli[:, 2] &gt;= v_minim), 0] * 2.0
+
+def votul(nuante):
+    d = np.abs(nuante[:, None] - NUANTE) % 360
+    d = np.minimum(d, 360 - d)
+    voturi = np.bincount(d.argmin(axis=1), minlength=len(CULORI))
+    return CULORI[voturi.argmax()]
+
+def culorile(imagine, pozitii):
+    hsv = cv2.cvtColor(imagine, cv2.COLOR_BGR2HSV)
+    return [votul(nuantele(hsv, p)) for p in pozitii]</code></pre>
+
+<p><b>Rezultat.</b> Toate segmentele de antrenare primesc culoarea corectă: piesă 100/100.</p>
+
+<!-- ============================================================ -->
+<h2>5. Tabla de scor</h2>
+
+<p class="sursa">Cod: <code>cod/tabla_scor.py</code>.</p>
+
+<figure class="la-dreapta">
+  <img src="figuri/tabla_scor_0073.jpg" style="width:38mm" alt="cititorul tablei de scor pe fotografia 0073">
+  <figcaption style="width:38mm">Fotografia 0073: cele 6 × 19 pătrate (portocaliu), cel mai colorat din fiecare
+  coloană (verde) și scorul citit.</figcaption>
+</figure>
+
+<p><b>Ce face.</b> Cititorul transformă o fotografie din pool în cele 6 numere pe care le arată. Tabla de scor e o placă
+neagră cu o grilă albă: 6 coloane (R G O B Y P) și rândurile 0–18, de jos în sus; pe fiecare coloană stă un cub de
+culoarea ei, pe rândul egal cu scorul. Telefonul stă pe loc și aici, deci grila e fixă: centrul celulei din coloana c
+și rândul r e la x = 677,12 + 116,25·c, y = 2512,99 − 104,97·r (pixeli), constante calculate din liniile albe ale
+tablei de scor goale (secțiunea 7).</p>
+
+<p><b>Celula cea mai colorată.</b> Pe fiecare coloană, cubul e singurul lucru colorat; placa și grila sunt aproape
+gri. Pe fiecare celulă iau un pătrat de 50 × 50 px în jurul centrului, îl trec în <b>spațiul Lab</b> și fac media lui
+(a, b). În Lab, L e luminozitatea, a merge de la verde la roșu, iar b de la albastru la galben; griul (alb, negru,
+placa) are a = b = 0, care în OpenCV se scrie (128, 128). Cât de colorat e pătratul este distanța de la (a, b) la gri:
+aceasta e <b>croma</b> (<i>chroma</i>). Scorul coloanei e rândul cu croma cea mai mare (<b>argmax</b>), deci iese mereu
+între 0 și 18 (Figura 5).</p>
+
+<p><b>De ce Lab.</b> În Lab, culoarea stă doar în (a, b), separat de luminozitatea L. Așa, și un cub mov întunecat, și
+unul galben foarte luminos sunt mai departe de gri decât restul coloanei. În HSV, saturația unui pixel întunecat e
+nesigură, iar un galben foarte luminos pare aproape alb.</p>
+
+<pre class="langa-figura" data-fisier="cod/tabla_scor.py"><code>def scorurile(imagine):
+    lab = cv2.cvtColor(imagine, cv2.COLOR_BGR2LAB)
+    scoruri = []
+    for c in range(6):  # coloanele R G O B Y P
+        colorat = []
+        for r in range(19):  # rândurile 0-18
+            x, y = round(677.12 + 116.25 * c), round(2512.99 - 104.97 * r)
+            a, b = lab[y - 25:y + 25, x - 25:x + 25, 1:].mean(axis=(0, 1))
+            colorat.append(np.hypot(a - 128, b - 128))
+        scoruri.append(int(np.argmax(colorat)))
+    return scoruri</code></pre>
+
+<p><b>Rezultat.</b> Toate tablele de scor alese la antrenare sunt cele corecte: mapare 100/100 (secțiunea 6).</p>
+
+<!-- ============================================================ -->
+<div class="inceput"><h2>6. Maparea tablelor de scor</h2>
+
+<p class="sursa">Cod: <code>cod/ruleaza.py</code>.</p>
+
+<p><b>Ce face.</b> Pool-ul se citește o singură dată, înainte de primul joc, ca matrice 200 × 6. Scorurile cumulate
+ale celor doi jucători pornesc de la 0; după fiecare mutare, punctele ei, aceleași din care se scrie linia 3, se adaugă
+la jucătorul care a mutat (impar = 1, par = 2). Apoi aleg fotografia din pool cu scorul cel mai apropiat de scorul
+cumulat al acelui jucător: <b>cel mai apropiat vecin</b> după <b>distanța L1</b> (suma diferențelor absolute pe cele 6
+culori). Când totul e corect, distanța e 0. La egalitate câștigă prima fotografie în ordinea numelor, pentru că
+<code>argmin</code> întoarce primul minim.</p></div>
+
+<pre data-fisier="cod/ruleaza.py"><code>nume_pool, scoruri_pool = tabla_scor.pool(Path(sys.argv[1]) / "table-scor")  # citit o singură dată
+...
+        jucator = 1 if mutare % 2 == 1 else 2
+        cumulat[jucator] += [puncte[c] for c in reguli.CULORI]
+        k = np.abs(scoruri_pool - cumulat[jucator]).sum(axis=1).argmin()
+        mapare.append(f"{nume}.jpg\t{nume_pool[k]}")</code></pre>
+
+<p><b>Rezultat.</b> Mapare 100/100 pe antrenare, deci 8,00 din 8,00.</p>
+
+<!-- ============================================================ -->
+<div class="inceput"><h2>7. Constantele din cod și de unde vin</h2>
+
+<p class="sursa">Cod: <code>cod/masuratori.py</code> (nu e folosit la rulare; afișează constantele, care sunt copiate
+în cod).</p>
+
+<p>Fiecare număr scris în cod vine dintr-un calcul simplu sau dintr-o regulă de bun-simț:</p>
+
+<table>
+  <caption>Constantele.</caption>
+  <tr><th>constanta</th><th>valoarea</th><th>de unde vine</th></tr>
+  <tr><td>centrele celulelor</td><td class="formula">x = 953,06 + 82,31·q + 40,93·r<br>y = 1741,16 + 0,27·q + 71,37·r</td><td>3 simboluri imprimate de pe tabla goală</td></tr>
+  <tr><td>raza discului</td><td>35 px</td><td>de la centru la latura celulei sunt ~41 px (jumătate din 82,31)</td></tr>
+  <tr><td>pixel întunecat</td><td>gri &lt; 90</td><td>orice prag între 70 și 140 separă clar segmentele de celulele goale (Tabelul 3)</td></tr>
+  <tr><td>pixel colorat</td><td>S ≥ 40, V ≥ 130</td><td>toate segmentele ies corecte pentru S între 0 și 80 și V între 100 și 160; 40 și 130 sunt la mijloc (Tabelul 4)</td></tr>
+  <tr><td>nuanțele</td><td class="formula">R 350, G 108, O 30, B 202, Y 62, P 300</td><td>medianele nuanțelor pixelilor colorați, pe culoarea adnotată</td></tr>
+  <tr><td>grila de scor</td><td class="formula">x = 677,12 + 116,25·c<br>y = 2512,99 − 104,97·r</td><td>liniile albe ale tablei de scor goale</td></tr>
+  <tr><td>pătratul</td><td>50 × 50 px</td><td>cam jumătate dintr-o celulă (116 × 105 px): rămâne pe cub și dacă acesta nu stă exact în mijloc</td></tr>
+</table></div>
+
+<p><b>Centrele tablei de joc.</b> Pe fotografia tablei goale (din materialele temei), simbolurile imprimate sunt
+singurele hexagoane negre. Le găsesc cu pragul gri &lt; 90 și cu <b>componente conexe</b> (pete de pixeli
+negri legați între ei), păstrând petele cât o celulă: pe imagine, o celulă are ~82 px lățime, iar un hexagon e de
+2/√3 ≈ 1,15 ori mai înalt decât lat, deci ~95 px. Rămân 5 simboluri; cel mov e tăiat în două de îmbinarea tablei, dar
+nu e nevoie de el. Din 3 simboluri cu coordonate cunoscute
+formula iese prin aritmetică: celula (0, 0) e la mijloc între R (0, −5) și O (0, 5); un pas pe q e (G − R) / 5, iar un
+pas pe r e (O − R) / 10 (Figura 2).</p>
+
+<pre data-fisier="cod/masuratori.py"><code>gri = cv2.cvtColor(cv2.imread(str(AUXILIARE / "tabla_joc_1.jpg")), cv2.COLOR_BGR2GRAY)
+n, _, cutii, centre = cv2.connectedComponentsWithStats((gri &lt; tabla_joc.PRAG_NEGRU).astype(np.uint8))
+simboluri = sorted((centre[k] for k in range(1, n) if 70 &lt; cutii[k, 2] &lt; 95 and 80 &lt; cutii[k, 3] &lt; 100),
+                   key=lambda c: c[1])  # de sus în jos
+R, G = sorted(simboluri[:2], key=lambda c: c[0])  # sus: R (0, -5) în stânga, G (5, -5) în dreapta
+O = max(simboluri[-2:], key=lambda c: c[0])       # jos: O (0, 5) e cel din dreapta
+centru = (R + O) / 2   # celula (0, 0) e la mijloc între R (0, -5) și O (0, 5)
+pas_q = (G - R) / 5    # de la R la G sunt 5 pași pe q
+pas_r = (O - R) / 10   # de la R la O sunt 10 pași pe r</code></pre>
+
+<p><b>Grila tablei de scor.</b> Pe tabla de scor goală, liniile grilei sunt albe (S &lt; 70, V &gt; 150). Pentru fiecare
+coloană de pixeli calculez ce fracție din ea e albă (<b>profil de proiecție</b>). Coloanele consecutive în care
+fracția trece de jumătate formează o linie verticală, iar mijlocul lor e poziția liniei; la fel, pe rânduri, liniile
+orizontale. Ies 7 linii verticale, care mărginesc cele 6 coloane, și
+18 linii orizontale albe între cele 19 rânduri. Centrul unei celule e la mijloc între două linii vecine. Pragul de
+alb și zonele în care caut liniile sunt alese privind tabla de scor goală: în interiorul grilei, fără marginea plăcii
+și fără liniile colorate de sus și de jos. Verificarea: scriptul găsește exact 7 linii verticale și 18 orizontale,
+iar pătratele din Figura 5 cad în mijlocul celulelor.</p>
+
+<pre data-fisier="cod/masuratori.py"><code>def linii(profil, start):
+    portiuni = []
+    for i in np.flatnonzero(profil &gt; 0.5):            # coloanele albe, în ordine
+        if portiuni and i == portiuni[-1][-1] + 1:    # lipită de cea dinainte: aceeași linie
+            portiuni[-1].append(i)
+        else:                                         # după un salt: o linie nouă
+            portiuni.append([i])
+    return [start + np.mean(p) for p in portiuni]
+...
+    alb = (hsv[..., 1] &lt; 70) &amp; (hsv[..., 2] &gt; 150)  # alb: puțin colorat și luminos, ales pe imagine
+    verticale = linii(alb[700:2500, 590:1360].mean(axis=0), 590)
+    orizontale = linii(alb[600:2520, 640:1300].mean(axis=1), 600)
+    pas_x = (verticale[-1] - verticale[0]) / 6
+    pas_y = (orizontale[-1] - orizontale[0]) / 17
+    x0 = verticale[0] + pas_x / 2    # mijlocul primei coloane (R)
+    y0 = orizontale[-1] + pas_y / 2  # mijlocul rândului 0, sub ultima linie albă</code></pre>
+
+<p><b>Nuanțele de referință.</b> Pentru fiecare culoare iau toți pixelii colorați din segmentele adnotate de
+antrenare, cu aceeași funcție <code>nuantele</code> ca la rulare, și calculez <b>mediana</b> nuanțelor lor. Mediana nu
+se lasă trasă de câțiva pixeli rătăciți, de exemplu de pixelii roșii trecuți de 0°.</p>
+
+<pre data-fisier="cod/masuratori.py"><code>nuante = {c: [] for c in CULORI}
+for fisier in sorted(ANTRENARE.glob("*_??.txt")):
+    hsv = cv2.cvtColor(cv2.imread(str(fisier.with_suffix(".jpg"))), cv2.COLOR_BGR2HSV)
+    for linie in fisier.read_text().splitlines()[:2]:  # cele 2 segmente puse: `poziție culoare`
+        pozitie, culoare = linie.split()
+        nuante[culoare] += list(tabla_joc.nuantele(hsv, int(pozitie)))
+print("nuanțele de referință:", {c: float(np.median(nuante[c])) for c in CULORI})</code></pre>
+
+<p><b>Pragurile.</b> Pentru pragul de negru și pentru pragurile S și V încerc mai multe valori și număr cât de bine
+iese rezultatul pe antrenare (Tabelele 3 și 4). Valorile din cod sunt în interiorul intervalelor în care totul iese
+corect, departe de margini: dacă lumina s-ar schimba puțin, rezultatul n-ar trebui să se schimbe.</p>
+
+<div class="alaturate">
+<table>
+  <caption>Pragul de negru: cel mai puțin întunecat segment și cea mai întunecată celulă goală.</caption>
+  <tr><th>prag</th><th class="num">segmente, cel puțin</th><th class="num">celule goale, cel mult</th></tr>
+  <tr><td>gri &lt; 50</td><td class="num">0,1%</td><td class="num">0,05%</td></tr>
+  <tr><td>gri &lt; 70</td><td class="num">20,6%</td><td class="num">0,10%</td></tr>
+  <tr><td><b>gri &lt; 90</b></td><td class="num"><b>46,4%</b></td><td class="num"><b>0,21%</b></td></tr>
+  <tr><td>gri &lt; 110</td><td class="num">47,9%</td><td class="num">0,39%</td></tr>
+  <tr><td>gri &lt; 140</td><td class="num">51,2%</td><td class="num">1,25%</td></tr>
+</table>
+<table>
+  <caption>Segmente cu culoarea corectă (din 200), după S și V minim.</caption>
+  <tr><th></th><th class="num">V≥70</th><th class="num">V≥100</th><th class="num">V≥130</th><th class="num">V≥160</th><th class="num">V≥190</th></tr>
+  <tr><td>S≥0</td><td class="num">168</td><td class="num">200</td><td class="num">200</td><td class="num">200</td><td class="num">200</td></tr>
+  <tr><td>S≥20</td><td class="num">172</td><td class="num">200</td><td class="num">200</td><td class="num">200</td><td class="num">200</td></tr>
+  <tr><td><b>S≥40</b></td><td class="num">173</td><td class="num">200</td><td class="num"><b>200</b></td><td class="num">200</td><td class="num">200</td></tr>
+  <tr><td>S≥60</td><td class="num">158</td><td class="num">200</td><td class="num">200</td><td class="num">200</td><td class="num">200</td></tr>
+  <tr><td>S≥80</td><td class="num">189</td><td class="num">200</td><td class="num">200</td><td class="num">200</td><td class="num">187</td></tr>
+  <tr><td>S≥100</td><td class="num">175</td><td class="num">179</td><td class="num">175</td><td class="num">171</td><td class="num">159</td></tr>
+</table>
+</div>
+
+<pre data-fisier="cod/masuratori.py"><code>for prag in (50, 70, 90, 110, 140):
+    print(f"gri &lt; {prag}: segmente &gt;= {min((d &lt; prag).mean() for d in ocupate):.1%}, "
+          f"celule goale &lt;= {max((d &lt; prag).mean() for d in goale):.2%}")
+...
+    for linie in fisier.read_text().splitlines()[:2]:
+        pozitie, culoare = linie.split()
+        for s, v in corecte:
+            corecte[s, v] += tabla_joc.votul(tabla_joc.nuantele(hsv, int(pozitie), s, v)) == culoare</code></pre>
+
+
+<!-- ============================================================ -->
+<div class="inceput"><h2>8. Protecția la erori și rezultatele</h2>
+
+<p><b>Un singur <code>try/except</code> pe imagine.</b> În <code>ruleaza.py</code>, citirea unei fotografii, piesa,
+culorile și scorul stau într-un singur bloc <code>try</code>. La o eroare (imagine lipsă sau stricată), programul
+scrie totuși un fișier complet (<code>1 R</code>, <code>2 R</code>, <code>-</code>), iar jocul continuă: un fișier
+incomplet ar da 0 pe toată imaginea.</p></div>
+
+<table>
+  <caption>Rezultatele, cu regulile scriptului oficial.</caption>
+  <tr><th>măsura</th><th class="num">antrenare (100 de mutări)</th><th class="num">fake_test (20 de mutări)</th></tr>
+  <tr><td>pozițiile</td><td class="num">100/100</td><td class="num">20/20</td></tr>
+  <tr><td>piesa (culorile)</td><td class="num">100/100</td><td class="num">20/20</td></tr>
+  <tr><td>scorul mutării</td><td class="num">100/100</td><td class="num">20/20</td></tr>
+  <tr><td>maparea tablelor de scor</td><td class="num">100/100</td><td class="num">20/20</td></tr>
+  <tr><td><b>punctajul</b></td><td class="num"><b>8,00 din 8,00</b></td><td class="num"><b>1,60 din 1,60</b></td></tr>
+</table>
+
+<p><b>Limitări.</b> (1) Constantele sunt fixe: dacă în test tabla sau telefonul s-ar mișca vizibil, centrele n-ar
+mai cădea pe celule. (2) Erorile se propagă: o piesă ratată nu intră în stare, o culoare greșită strică scorurile
+următoare, iar un scor greșit strică maparea jucătorului până la final. (3) Fake_test e un singur joc.</p>
+
+<!-- ============================================================ -->
+<div class="inceput"><h2>9. Folosirea instrumentelor de inteligență artificială</h2>
+
+<p>Am folosit <b>Claude Code</b> (Anthropic), în aplicația desktop Claude, cu modelul <b>Claude Opus 5.5</b>, ca
+asistent de programare. Eu am condus lucrul: am ales metodele dintre variantele propuse, am cerut fiecare modificare
+și l-am corectat constant, iar Claude nu a lucrat din proprie inițiativă.</p></div>
+
+<!-- ============================================================ -->
+<h2>10. Referințe</h2>
+
+<p class="grup-ref"><b>Materialele temei și ale cursului</b> (CAVA 2026, Facultatea de Matematică și Informatică,
+Universitatea din București)</p>
+<ol class="referinte">
+  <li>A. Diaconu, B. Alexe, R. Ionescu. <i>Tema 1: Calculator automat de scor pentru jocul Ingenious</i>
+    (<code>Tema1.pdf</code>), cu datele de antrenare, fake_test, imaginile tablelor goale și scriptul oficial de
+    evaluare <code>evalueaza_solutie.py</code>. Regulile jocului și formatul ieșirii: secțiunile 1, 2 și 8.</li>
+  <li><i>Laboratorul 8: Filtrarea culorilor</i> (notebook). Spațiul HSV: secțiunea 4.</li>
+  <li>Tema cu mozaicul (<code>build_mosaic.py</code>): cel mai apropiat vecin. Secțiunile 4 și 6.</li>
+</ol>
+<p class="grup-ref"><b>Concepte</b></p>
+<ol class="referinte" start="4">
+  <li>A. J. Patel. <i>Hexagonal Grids</i>. Red Blob Games. https://www.redblobgames.com/grids/hexagons/. Secțiunea 2.</li>
+  <li><i>CIELAB color space</i>. Wikipedia. https://en.wikipedia.org/wiki/CIELAB_color_space. Spațiul Lab și croma:
+    secțiunea 5.</li>
+</ol>
+<p class="grup-ref"><b>Biblioteci și unelte</b></p>
+<ol class="referinte" start="6">
+  <li>OpenCV documentation, în special <i>Color conversions</i> (HSV cu H în 0–179; Lab pe 8 biți, cu a și b
+    deplasate cu 128). https://docs.opencv.org/4.x/. Secțiunile 3–5 și 7. Programul folosește opencv-python 5.1.0.95.</li>
+  <li>NumPy documentation. https://numpy.org/doc/stable/. <code>numpy.argmin</code>, care întoarce primul minim:
+    secțiunea 6; <code>numpy.median</code>: secțiunea 7.</li>
+  <li>Anthropic. <i>Claude Code</i>. https://code.claude.com/docs/en/overview. Secțiunea 9.</li>
+</ol>
+
+</body>
+</html>

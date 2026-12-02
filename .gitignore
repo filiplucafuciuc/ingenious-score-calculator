@@ -1,0 +1,24 @@
+# Course data: not redistributed
+Tema1.pdf
+antrenare/
+evaluare/
+testare/
+imagini_auxiliare/
+
+# Generated results (can be regenerated any time)
+rezultate/
+
+# Local working notes
+CLAUDE.md
+PLAN.md
+EXPLICATII.md
+
+# Python environment
+__pycache__/
+.venv/
+
+# macOS
+.DS_Store
+
+# Submission archive
+livrare/
